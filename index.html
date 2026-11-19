@@ -1,0 +1,1057 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>出庫看板メーカー</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<style>
+/* Layout: 左に「CSV→出庫日→絞込」の操作パネル、右に A4 横の看板札プレビュー一覧。狭い画面では縦積み */
+:root{
+  --bg:#f3f4f2; --panel:#ffffff; --fg:#1b1f1d; --muted:#5f6662; --line:#d9dcd8;
+  --accent:#f2b705; --accent-ink:#1b1f1d; --focus:#1f6feb; --warn:#b4471b; --chip:#eceee9;
+  --f-ui:"BIZ UDPGothic","Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,"Consolas",monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#151816; --panel:#1e2220; --fg:#e8ebe7; --muted:#9aa29d; --line:#353b37;
+  --accent:#f2b705; --accent-ink:#151816; --focus:#6ea8ff; --warn:#ff8a5c; --chip:#2a2f2c; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#151816; --panel:#1e2220; --fg:#e8ebe7; --muted:#9aa29d; --line:#353b37;
+  --accent:#f2b705; --accent-ink:#151816; --focus:#6ea8ff; --warn:#ff8a5c; --chip:#2a2f2c; color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--fg);font-family:var(--f-ui);font-size:14px;line-height:1.6;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:20px 40px}
+header.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.mark{width:34px;height:34px;flex:none;background:repeating-linear-gradient(-45deg,var(--accent) 0 6px,var(--fg) 6px 12px);border-radius:4px}
+h1{font-size:20px;margin:0;font-weight:700;text-wrap:balance}
+.sub{color:var(--muted);font-size:13px;margin:0}
+.wrap{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:20px;align-items:start}
+@media (max-width:860px){.wrap{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.panel h2{font-size:13px;margin:0;letter-spacing:.06em;color:var(--muted);font-weight:700;display:flex;gap:8px;align-items:center}
+.step{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--fg);color:var(--panel);font-size:11px}
+.sec{display:flex;flex-direction:column;gap:10px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.sec:last-child{border-bottom:0;padding-bottom:0}
+.drop{border:2px dashed var(--line);border-radius:8px;padding:18px 16px;text-align:center;color:var(--muted);cursor:pointer;transition:border-color .15s}
+.drop.over,.drop:hover{border-color:var(--accent)}
+.drop strong{color:var(--fg);font-size:15px}
+select,input[type=text],input[type=number],input[type=date]{width:100%;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 9px}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+label.f{display:grid;grid-template-columns:120px minmax(0,1fr);align-items:center;gap:8px;font-size:13px}
+details{font-size:13px}
+details summary{cursor:pointer;color:var(--muted);font-weight:700}
+details .maps{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+button.btn{font:inherit;border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:6px;padding:7px 12px;cursor:pointer}
+button.btn:hover{border-color:var(--fg)}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700;padding:10px 16px}
+button.primary:disabled{opacity:.5;cursor:not-allowed}
+.status{font-size:12px;color:var(--muted);min-height:1.2em}
+.status.err{color:var(--warn)}
+.badge{display:inline-block;background:var(--chip);border-radius:999px;padding:1px 9px;font-size:12px;color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.badge.sample{background:var(--accent);color:var(--accent-ink)}
+.main{display:flex;flex-direction:column;gap:14px;min-width:0}
+.bar{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 14px;display:flex;flex-direction:column;gap:10px}
+/* 2段固定：文字数が変わっても並びが動かないよう、件数は1行に収めて折り返さない */
+.bar-row{display:flex;gap:10px;align-items:center;flex-wrap:nowrap;min-width:0}
+.bar-row>*{flex:none}
+.bar .badge{max-width:220px}
+.bar .count{flex:1 1 auto;min-width:0;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar button{white-space:nowrap}
+@media (max-width:640px){.bar-row{flex-wrap:wrap}}
+.bar-row:last-child{flex-wrap:wrap}
+#pdfStatus,#csvStatus{min-height:2.6em}
+.bar .spacer{flex:1}
+.iconbtn{display:inline-flex;align-items:center;gap:6px;font:inherit;font-weight:700;border:1px solid var(--fg);background:var(--fg);color:var(--panel);border-radius:6px;padding:6px 12px;cursor:pointer}
+.iconbtn:hover{opacity:.88}
+.iconbtn:disabled{opacity:.4;cursor:not-allowed}
+.radios{display:flex;gap:10px;white-space:nowrap}
+.radios label{display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-size:12px}
+.radios input{accent-color:var(--fg);margin:0}
+.sumtoggle{display:inline-flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:6px;padding:6px 10px;font-size:13px;white-space:nowrap}
+.sumtoggle .lbl{font-weight:700}
+.pv{position:fixed;inset:0;z-index:50;background:#4a4d4b;display:flex;flex-direction:column}
+.pv-bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:var(--panel);color:var(--fg);border-bottom:1px solid var(--line);
+  padding-top:calc(10px + env(safe-area-inset-top,0px));padding-bottom:10px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.pv-bar .spacer{flex:1}
+.pv-bar #pvInfo{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.pv-status{background:var(--panel);padding:0 16px 6px}
+.pv-status:empty{display:none}
+.pv-pages{flex:1;overflow:auto;display:flex;flex-direction:column;align-items:center;gap:18px;padding:20px 16px 40px}
+.pv-pages img{width:100%;max-width:1000px;height:auto;aspect-ratio:297/210;background:#fff;box-shadow:0 3px 14px rgba(0,0,0,.35)}
+.pv-pages .pno{color:#ddd;font-size:12px;margin-top:-12px}
+.sumview{display:flex;flex-direction:column;gap:10px;min-width:0}
+.sumbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.sumbar .sum{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.sumbar .spacer{flex:1}
+.sumpages{display:flex;flex-direction:column;gap:16px}
+.sumpage{width:100%;max-width:1100px;height:auto;aspect-ratio:297/210;background:#fff;border:1px solid var(--line);border-radius:4px;box-shadow:0 2px 10px rgba(0,0,0,.08)}
+button.btn[aria-pressed="true"]{background:var(--fg);color:var(--panel);border-color:var(--fg)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:6px;cursor:pointer;min-width:0}
+.tile canvas{width:100%;height:auto;aspect-ratio:297/210;display:block;border:1px solid var(--line);background:#fff}
+.tile.off{opacity:.38}
+.tile .meta{display:flex;justify-content:space-between;gap:6px;font-size:12px;color:var(--muted);align-items:center;font-variant-numeric:tabular-nums}
+.tile .warn{color:var(--warn);font-weight:700}
+.tile input{accent-color:var(--fg);width:16px;height:16px}
+.slips{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.slips-head{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.slips-head h2{font-size:15px;margin:0}
+.slips-head .sum{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.tbl-wrap{overflow-x:auto;max-height:420px;overflow-y:auto;border:1px solid var(--line);border-radius:6px}
+table.slip{border-collapse:collapse;width:100%;font-size:13px;min-width:720px}
+table.slip th{position:sticky;top:0;background:var(--chip);text-align:left;font-weight:700;font-size:12px;color:var(--muted);padding:7px 10px;white-space:nowrap;z-index:1}
+table.slip td{padding:6px 10px;border-top:1px solid var(--line);vertical-align:middle;white-space:nowrap}
+table.slip td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+table.slip tr.urgent td{background:color-mix(in srgb,var(--warn) 9%,transparent)}
+table.slip tr.active td{box-shadow:inset 0 0 0 9999px color-mix(in srgb,var(--accent) 14%,transparent)}
+table.slip tr.dim td{opacity:.45}
+.slipno{font:inherit;font-weight:700;background:none;border:0;padding:0;color:var(--fg);text-decoration:underline;text-underline-offset:3px;cursor:pointer;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kind{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;white-space:nowrap}
+.kind button{font:inherit;font-size:12px;border:0;background:transparent;color:var(--fg);padding:5px 10px;cursor:pointer}
+.kind button+button{border-left:1px solid var(--line)}
+.kind button[aria-pressed="true"].next{background:var(--fg);color:var(--panel);font-weight:700}
+.kind button[aria-pressed="true"].urgent{background:#d7191c;color:#fff;font-weight:700}
+.kind button[aria-pressed="true"].cool{background:#1565c0;color:#fff;font-weight:700}
+table.slip tr.cool td{background:color-mix(in srgb,#1565c0 9%,transparent)}
+.chip{display:inline-block;border-radius:4px;padding:0 6px;font-size:11px;font-weight:700;white-space:nowrap}
+.chip.next{border:1px solid var(--muted);color:var(--fg)}
+.chip.urgent{background:#d7191c;color:#fff}
+.chip.cool{background:#1565c0;color:#fff}
+.empty{padding:40px 16px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:8px}
+.hint{font-size:12px;color:var(--muted);margin:0}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+</head>
+<body>
+<header class="top">
+  <div class="mark" aria-hidden="true"></div>
+  <div>
+    <h1>出庫看板メーカー</h1>
+    <p class="sub">出荷依頼 CSV を読み込むと、明細1行ごとに A4 横の看板札を作り、PDF で保存します</p>
+  </div>
+</header>
+
+<div class="wrap">
+  <aside class="panel">
+    <div class="sec">
+      <h2><span class="step">1</span>出荷依頼データ</h2>
+      <div class="drop" id="drop" tabindex="0" role="button" aria-label="CSV ファイルを選択">
+        <strong>CSV をドロップ</strong><br>またはクリックして選択（Shift_JIS のままで可）
+      </div>
+      <input type="file" id="file" accept=".csv,.txt,.tsv,.xlsx,.xls" hidden>
+      <div class="status" id="status"></div>
+      <div class="status err" id="sciWarn" hidden></div>
+      <details id="mapBox">
+        <summary>列の割り当て（自動）</summary>
+        <div class="maps" id="maps"></div>
+      </details>
+    </div>
+
+    <div class="sec">
+      <h2><span class="step">2</span>出庫日</h2>
+      <label class="f">翌日出荷・クール便の出庫日<input type="date" id="shipDate"></label>
+      <p class="hint" id="shipHint">納品予定日が入っている行はその日付を、空の行はこの日付を使います。</p>
+    </div>
+
+    <div class="sec">
+      <h2><span class="step">3</span>発行する札</h2>
+      <label class="f">出荷伝票番号<select id="f_slip"></select></label>
+      <label class="f">得意先<select id="f_cust"></select></label>
+      <label class="f">出荷区分<select id="f_kind"><option value="*">すべて</option><option value="urgent">当日緊急のみ</option><option value="cool">クール便のみ</option><option value="next">翌日出荷のみ</option></select></label>
+      <label class="f">1枚あたり部数<input type="number" id="copies" min="1" max="10" value="1"></label>
+      <label class="f">ASRS コード<input type="text" id="asrsCode" value="NZROE" maxlength="20" autocomplete="off"></label>
+      <p class="hint">荷揃え入庫登録シートの上に、バーコード（Code39）で印字されます。</p>
+    </div>
+  </aside>
+
+  <section class="main">
+    <div class="slips" id="slipBox" hidden>
+      <div class="slips-head">
+        <h2>伝票一覧</h2>
+        <span class="sum" id="slipSum"></span>
+        <span class="spacer" style="flex:1"></span>
+        <button class="btn" id="allNext">すべて翌日出荷に戻す</button>
+        <button class="btn" id="slipCsv">CSV で保存</button>
+        <button class="iconbtn" id="printSummary" title="看板を印刷（集計看板と札）" aria-label="看板を印刷"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/><circle cx="17.5" cy="12" r=".6" fill="currentColor"/></svg><span>看板</span></button>
+      </div>
+      <p class="hint">伝票ごとに「翌日出荷」「当日緊急」「クール便」を選べます。当日緊急は出庫日が作業日になり札が赤く、クール便は札が青くなります。この一覧は伝票番号順のままで、印刷と PDF では当日緊急 → クール便 → 翌日出荷の順に並びます。伝票番号を押すと、その伝票の札だけを表示します。</p>
+      <div class="status" id="csvStatus"></div>
+      <div class="tbl-wrap"><table class="slip">
+        <thead><tr><th>発行</th><th>出荷伝票番号</th><th>出荷区分</th><th>出庫日</th><th>得意先</th><th>届け先</th><th class="num">札</th><th class="num">数量計</th></tr></thead>
+        <tbody id="slipBody"></tbody>
+      </table></div>
+    </div>
+    <div class="bar">
+      <div class="bar-row">
+        <span id="srcBadge" class="badge">データ未読込</span>
+        <span class="count" id="count">0 枚</span>
+        <button class="btn" id="selAll">すべて選択</button>
+        <button class="btn" id="selNone">すべて解除</button>
+      </div>
+      <div class="bar-row">
+      <div class="sumtoggle radios" role="radiogroup" aria-label="集計看板を PDF に入れるか">
+        <span class="lbl">集計看板</span>
+        <label><input type="radio" name="withSum" id="withSum1" value="1" checked>印刷する</label>
+        <label><input type="radio" name="withSum" id="withSum0" value="0">しない</label>
+      </div>
+      <div class="sumtoggle radios" role="radiogroup" aria-label="荷揃え入庫登録シートを PDF に入れるか">
+        <span class="lbl">登録シート</span>
+        <label><input type="radio" name="withReg" id="withReg1" value="1" checked>印刷する</label>
+        <label><input type="radio" name="withReg" id="withReg0" value="0">しない</label>
+      </div>
+      <button class="btn" id="printPdf" disabled>印刷</button>
+      <button class="primary" id="makePdf" disabled>PDF を保存</button>
+      <span class="spacer"></span>
+      <button class="btn" id="makeSummary" disabled>集計看板を見る</button>
+      </div>
+    </div>
+    <div class="status" id="pdfStatus"></div>
+    <div class="grid" id="grid"></div>
+    <div class="sumview" id="sumView" hidden>
+      <div class="sumbar">
+        <button class="btn" id="backCards">← 看板札の一覧に戻る</button>
+        <span class="sum" id="sumInfo"></span>
+        <span class="spacer"></span>
+        <button class="primary" id="saveSummary">集計看板を保存</button>
+      </div>
+      <p class="hint">伝票一覧で出荷区分やチェックを変えると、この画面にもすぐ反映されます。</p>
+      <div class="sumpages" id="sumPages"></div>
+    </div>
+    <div class="pv" id="pv" hidden role="dialog" aria-modal="true" aria-label="印刷プレビュー">
+      <div class="pv-bar">
+        <strong>印刷プレビュー</strong>
+        <span id="pvInfo"></span>
+        <span class="spacer"></span>
+        <button class="btn" id="pvPrint" hidden>印刷</button>
+        <button class="primary" id="pvSave">PDF を保存</button>
+        <button class="btn" id="pvClose">閉じる</button>
+      </div>
+      <div class="pv-status status" id="pvStatus"></div>
+      <div class="pv-pages" id="pvPages"></div>
+    </div>
+  </section>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const FONT = '"BIZ UDPGothic","Hiragino Sans","Yu Gothic","Meiryo",sans-serif';
+// 札に載せる項目と、CSV の見出し（日本語見出し・項目コードのどちらでも可）
+const FIELDS = [
+  ['wh',   '倉庫名',         ['倉庫名','WSONIG']],
+  ['work', '作業日',         ['作業日','WSHKDT']],
+  ['ship', '納品予定日',     ['納品予定日','出庫日','WTDKDT']],
+  ['slip', '出荷伝票番号',   ['出荷伝票番号','WKIKNB']],
+  ['line', '明細行No',       ['出荷依頼明細行No','明細行No','WSIMNO']],
+  ['code', '商品コード',     ['商品コード','WSHOCD']],
+  ['name', '商品名1',        ['商品名1','WSHOIG']],
+  ['lot',  '指定製造ロット', ['指定製造ロット','WMFGLT']],
+  ['exp',  '指定賞味期限日', ['指定賞味期限日','WEXPDT']],
+  ['qty',  '数量',           ['数量','WSRYQT']],
+  ['cust', '得意先名1',      ['得意先名1','WTONIG']],
+  ['dest', '届け先名1',      ['届け先名1','WTDNIG']],
+];
+const S = { heads:[], rows:[], map:{}, cards:[], recs:[], off:new Set(), source:'' };
+const KIND_LABEL={next:'翌日出荷',urgent:'当日緊急',cool:'クール便'};
+const KIND_ORDER={urgent:0,cool:1,next:2};
+const norm = s => String(s??'').normalize('NFKC').replace(/\s/g,'');
+const store = {
+  get(k){ try{ return JSON.parse(localStorage.getItem('kanban2.'+k)); }catch(e){ return null; } },
+  set(k,v){ try{ localStorage.setItem('kanban2.'+k, JSON.stringify(v)); }catch(e){} }
+};
+
+/* ---------- 読み込み ---------- */
+function setStatus(msg, err){ const el=$('status'); el.textContent=msg; el.className='status'+(err?' err':''); }
+function parseDelimited(text){
+  text = text.replace(/^﻿/,'');
+  const first = text.split(/\r?\n/)[0] || '';
+  const d = first.split('\t').length > first.split(',').length ? '\t' : ',';
+  const out=[]; let row=[], cell='', q=false;
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(q){ if(c==='"'){ if(text[i+1]==='"'){cell+='"';i++;} else q=false; } else cell+=c; continue; }
+    if(c==='"' && cell===''){ q=true; continue; }
+    if(c===d){ row.push(cell); cell=''; continue; }
+    if(c==='\n'||c==='\r'){ if(c==='\r'&&text[i+1]==='\n') i++; row.push(cell); out.push(row); row=[]; cell=''; continue; }
+    cell+=c;
+  }
+  if(cell!==''||row.length){ row.push(cell); out.push(row); }
+  return out.filter(r=>r.some(v=>String(v).trim()!==''));
+}
+function decode(buf){
+  const u = new TextDecoder('utf-8').decode(buf);
+  if(!u.includes('\uFFFD')) return u;
+  try{ return new TextDecoder('shift_jis').decode(buf); }catch(e){ return u; }
+}
+function loadMatrix(m, label){
+  if(!m.length){ setStatus('データが空でした。', true); return; }
+  // 見出し行：既知の見出しを含む行（項目コード行と日本語見出し行の2段にも対応）
+  const known = new Set(FIELDS.flatMap(f=>f[2].map(norm)));
+  const headIdx = [];
+  m.slice(0,6).forEach((r,i)=>{ if(r.filter(v=>known.has(norm(v))).length>=2) headIdx.push(i); });
+  if(!headIdx.length) headIdx.push(0);
+  const last = Math.max(...headIdx), width = Math.max(...m.map(r=>r.length));
+  S.heads = Array.from({length:width},(_,i)=>headIdx.map(h=>String(m[h][i]??'').trim()));
+  S.rows = m.slice(last+1).map(r=>Array.from({length:width},(_,i)=>String(r[i]??'').trim())).filter(r=>r.some(Boolean));
+  S.source = label; S.off.clear();
+  autoMap();
+  const miss = FIELDS.filter(f=>S.map[f[0]]<0).map(f=>f[1]);
+  setStatus(`${S.rows.length} 行を読み込みました。` + (miss.length ? `見つからない列：${miss.join('、')}（「列の割り当て」で選べます）` : ''), miss.some(n=>['出荷伝票番号','商品名1'].includes(n)));
+  $('mapBox').open = miss.length>0;
+  const works = [...new Set(S.rows.map(r=>r[S.map.work]).filter(Boolean))].sort();
+  const w = works.length ? parseDate(works[0]) : null;
+  if(w){ const t=new Date(w.y,w.mo-1,w.d+1); $('shipDate').value = iso(t); }
+  rebuild();
+}
+async function handleFile(f){
+  if(!f) return;
+  setStatus('読み込み中…');
+  try{
+    const buf = await f.arrayBuffer();
+    if(/\.(xlsx|xls)$/i.test(f.name)){
+      if(!window.XLSX){ setStatus('Excel を読み込めませんでした。CSV で読み込んでください。', true); return; }
+      const wb = XLSX.read(buf,{type:'array'});
+      // 数値セルが指数表示で書式化されていたら、元の数値を桁ありの文字列に戻す
+      wb.SheetNames.forEach(n=>{ const ws=wb.Sheets[n]; Object.keys(ws).forEach(a=>{ const c=ws[a];
+        if(a[0]!=='!' && c && c.t==='n' && Number.isInteger(c.v) && /e/i.test(String(c.w??''))) c.w=BigInt(c.v).toString(); }); });
+      loadMatrix(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:''}), f.name);
+    }else loadMatrix(parseDelimited(decode(buf)), f.name);
+  }catch(e){ setStatus('読み込めませんでした: '+(e.message||e), true); }
+}
+
+/* ---------- 列の割り当て ---------- */
+function autoMap(){
+  S.map={};
+  FIELDS.forEach(([k,,aliases])=>{
+    const al = aliases.map(norm);
+    S.map[k] = S.heads.findIndex(hs=>hs.some(h=>al.includes(norm(h))));
+  });
+  const box=$('maps'); box.innerHTML='';
+  FIELDS.forEach(([k,label])=>{
+    const lab=document.createElement('label'); lab.className='f';
+    const sp=document.createElement('span'); sp.textContent=label;
+    const sel=document.createElement('select'); sel.id='m_'+k;
+    sel.add(new Option('（なし）','-1'));
+    S.heads.forEach((hs,i)=>sel.add(new Option(hs.filter(Boolean).reverse().join(' / ')||('列'+(i+1)),String(i))));
+    sel.value=String(S.map[k]);
+    sel.addEventListener('change',()=>{ S.map[k]=parseInt(sel.value,10); S.off.clear(); rebuild(); });
+    lab.append(sp,sel); box.append(lab);
+  });
+}
+
+/* ---------- 日付 ---------- */
+const iso = t => `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`;
+function parseDate(raw){
+  const s=String(raw||'').trim(); if(!s) return null; let y,mo,d,m;
+  if((m=s.match(/^(\d{4})(\d{2})(\d{2})/))){ y=+m[1]; mo=+m[2]; d=+m[3]; }
+  else if((m=s.match(/^(\d{4})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/))){ y=+m[1]; mo=+m[2]; d=+m[3]; }
+  else return null;
+  const t=new Date(y,mo-1,d); if(isNaN(t)||t.getMonth()!==mo-1) return null;
+  return {y,mo,d};
+}
+const slash = p => `${p.y}/${String(p.mo).padStart(2,'0')}/${String(p.d).padStart(2,'0')}`;
+
+/* ---------- 札データ ---------- */
+function val(r,k){ const i=S.map[k]; return i>=0 ? (r[i]||'') : ''; }
+// Excel を通すと長い数字（製造ロット等）が 1.49021E+13 のような指数表示になるので、桁を戻す。
+// 有効数字が足りず元の桁が失われているときは lossy=true（推定値なので要確認）
+function fixSci(v){
+  const m=String(v).trim().match(/^([+-]?)(\d+)(?:\.(\d+))?[eE]\+?(\d+)$/);
+  if(!m) return {v, sci:false, lossy:false};
+  const intp=m[2], frac=m[3]||'', exp=+m[4], digits=(intp+frac).replace(/^0+/,'')||'0';
+  const total=intp.replace(/^0+/,'').length+exp;
+  if(frac.length>exp) return {v, sci:true, lossy:true};
+  const out=m[1]+digits+'0'.repeat(Math.max(0,total-digits.length));
+  return {v:out, sci:true, lossy: digits.length<total && /0$/.test(out)};
+}
+const SCI_FIELDS=['lot','code','slip','qty','exp','line'];
+function rebuild(){
+  const recs = S.rows.map((r,idx)=>{
+    const o={idx, lossy:[]}; FIELDS.forEach(([k])=>{ let v=val(r,k);
+      if(SCI_FIELDS.includes(k)){ const f=fixSci(v); v=f.v; if(f.lossy) o.lossy.push(k); }
+      o[k]=v; }); return o;
+  }).filter(o=>o.slip||o.name||o.code);
+  // 伝票枚数：同じ出荷伝票番号の中での順番 / 件数（明細行No 順）
+  const bySlip=new Map();
+  recs.forEach(o=>{ if(!bySlip.has(o.slip)) bySlip.set(o.slip,[]); bySlip.get(o.slip).push(o); });
+  for(const list of bySlip.values()){
+    list.sort((a,b)=>(parseFloat(a.line)||0)-(parseFloat(b.line)||0)||a.idx-b.idx);
+    list.forEach((o,i)=>{ o.n=i+1; o.m=list.length; });
+  }
+  fill('f_slip',[...bySlip.keys()].sort(),v=>`${v||'（なし）'}（${bySlip.get(v).length}枚）`);
+  fill('f_cust',[...new Set(recs.map(o=>o.cust))].sort(),v=>v||'（なし）');
+  const lossyN=recs.filter(o=>o.lossy.length).length;
+  $('sciWarn').hidden=!lossyN;
+  $('sciWarn').textContent=lossyN?`${lossyN} 行の製造ロットなどが指数表示（例 1.49021E+13）で、元の桁が一部失われています。表示は推定値なので、元の CSV（Excel で開いて保存する前のもの）を読み込み直してください。`:'';
+  S.recs = recs; S.bySlip = bySlip;
+  recs.forEach(o=>o.kind=kindOf(o.slip));
+  const fs=$('f_slip').value, fc=$('f_cust').value, fk=$('f_kind').value;
+  S.cards = recs.filter(o=>(fs==='*'||o.slip===fs)&&(fc==='*'||o.cust===fc)&&(fk==='*'||o.kind===fk))
+    .sort((a,b)=>KIND_ORDER[a.kind]-KIND_ORDER[b.kind]||a.slip.localeCompare(b.slip,'ja')||a.n-b.n);
+  renderSlips();
+  const usesShip = recs.some(o=>parseDate(o.ship));
+  $('shipHint').textContent = usesShip
+    ? '納品予定日が入っている行はその日付を、空の行はこの日付を使います。'
+    : 'このデータは納品予定日が空なので、全札にこの日付を入れます（初期値は作業日の翌日）。';
+  render();
+}
+function fill(id,values,label){
+  const sel=$(id), prev=sel.value||'*';
+  sel.innerHTML=''; sel.add(new Option('すべて','*'));
+  values.forEach(v=>sel.add(new Option(label(v),v)));
+  sel.value = values.includes(prev)?prev:'*';
+}
+// 出荷区分（伝票ごと・このブラウザに記憶）
+const kinds = store.get('kinds') || {};
+function kindOf(slip){ return KIND_ORDER[kinds[slip]]!==undefined ? kinds[slip] : 'next'; }
+function setKind(slips, k){
+  slips.forEach(sl=>{ if(k!=='next') kinds[sl]=k; else delete kinds[sl]; });
+  store.set('kinds', kinds); rebuild();
+}
+function renderSlips(){
+  renderSlipTable(); renderSummaryPreview();
+}
+function renderSlipTable(){
+  const box=$('slipBox'), body=$('slipBody');
+  box.hidden = !S.recs.length;
+  if(!S.recs.length) return;
+  const fs=$('f_slip').value, fc=$('f_cust').value, fk=$('f_kind').value;
+  // 一覧は伝票番号順のまま固定（出荷区分を変えても行が動かないようにする）
+  const slips=slipRows().sort(([a],[b])=>a.localeCompare(b,'ja'));
+  const cnt={urgent:0,cool:0,next:0}; [...S.bySlip.keys()].forEach(k=>cnt[kindOf(k)]++);
+  $('slipSum').textContent=`${S.bySlip.size} 伝票（当日緊急 ${cnt.urgent}・クール便 ${cnt.cool}・翌日出荷 ${cnt.next}）`;
+  body.innerHTML='';
+  slips.forEach(([slip,list])=>{
+    const k=kindOf(slip), tr=document.createElement('tr');
+    tr.className=(k!=='next'?k:'')+(fs===slip?' active':'')+((fk!=='*'&&fk!==k)?' dim':'');
+    const on=list.filter(o=>!S.off.has(String(o.idx))).length;
+    const td=(html,cls)=>{ const d=document.createElement('td'); if(cls) d.className=cls; if(html instanceof Node) d.append(html); else d.textContent=html; tr.append(d); return d; };
+    const cb=document.createElement('input'); cb.type='checkbox'; cb.checked=on>0; cb.indeterminate=on>0&&on<list.length;
+    cb.setAttribute('aria-label',slip+' の札を発行する');
+    cb.addEventListener('change',()=>{ list.forEach(o=>cb.checked?S.off.delete(String(o.idx)):S.off.add(String(o.idx))); render(); renderSlips(); });
+    td(cb);
+    const b=document.createElement('button'); b.className='slipno'; b.textContent=slip||'（なし）'; b.title='この伝票の札だけを表示';
+    b.addEventListener('click',()=>{ $('f_slip').value = fs===slip ? '*' : slip; rebuild(); });
+    td(b);
+    const seg=document.createElement('div'); seg.className='kind'; seg.setAttribute('role','group'); seg.setAttribute('aria-label',slip+' の出荷区分');
+    [['next','翌日出荷'],['urgent','当日緊急'],['cool','クール便']].forEach(([v,l])=>{
+      const bt=document.createElement('button'); bt.className=v; bt.textContent=l; bt.setAttribute('aria-pressed',String(k===v));
+      bt.addEventListener('click',()=>setKind([slip],v)); seg.append(bt); });
+    td(seg);
+    td(shipOf(list[0])||'—','num');
+    td(zenKana(list[0].cust)); td(zenKana(list[0].dest));
+    td(`${on}/${list.length}`,'num');
+    const nums=list.map(o=>parseFloat(String(o.qty).replace(/,/g,''))).filter(n=>!isNaN(n));
+    td(nums.length?String(+nums.reduce((a,b)=>a+b,0).toFixed(2)):'—','num');
+    body.append(tr);
+  });
+}
+// 伝票一覧を CSV で保存（Excel で開けるよう UTF-8 BOM 付き）
+function slipRows(){
+  const fc=$('f_cust').value;
+  return [...S.bySlip.entries()].filter(([,l])=>fc==='*'||l[0].cust===fc)
+    .sort(([a],[b])=>KIND_ORDER[kindOf(a)]-KIND_ORDER[kindOf(b)]||a.localeCompare(b,'ja'));
+}
+async function saveSlipCsv(){
+  const st=$('csvStatus'); st.className='status';
+  if(!S.bySlip||!S.bySlip.size){ st.textContent='伝票がありません。'; return; }
+  const q=v=>{ v=String(v??''); return /[",\r\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
+  const head=['出荷伝票番号','出荷区分','出庫日','作業日','得意先','届け先','札枚数','発行する札','数量計','商品名'];
+  const lines=[head.join(',')];
+  slipRows().forEach(([slip,list])=>{
+    const on=list.filter(o=>!S.off.has(String(o.idx))).length;
+    const nums=list.map(o=>parseFloat(String(o.qty).replace(/,/g,''))).filter(n=>!isNaN(n));
+    const names=[...new Set(list.map(o=>zenKana(o.name)).filter(Boolean))];
+    lines.push([slip, KIND_LABEL[kindOf(slip)], shipOf(list[0]), list[0].work,
+      zenKana(list[0].cust), zenKana(list[0].dest), list.length, on,
+      nums.length?+nums.reduce((a,b)=>a+b,0).toFixed(2):'', names.join(' / ')].map(q).join(','));
+  });
+  const works=[...new Set(S.recs.map(o=>o.work).filter(Boolean))].sort();
+  const name=`伝票一覧_${works[0]||'出荷'}.csv`;
+  const blob=new Blob(['\uFEFF'+lines.join('\r\n')+'\r\n'],{type:'text/csv'});
+  let saver=null; try{ saver=window.claude?.use ? await window.claude.use('downloads') : null; }catch(e){}
+  if(saver){
+    try{ await saver.save({filename:name,data:blob}); st.textContent=`${name}（${lines.length-1} 伝票）を保存しました。`; }
+    catch(e){ st.textContent=e?.code==='declined'?'保存を取りやめました。':'保存できませんでした: '+(e?.message||e?.code||e); if(e?.code!=='declined') st.className='status err'; }
+  }else{
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.append(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+    st.textContent=`${name}（${lines.length-1} 伝票）を保存しました。`;
+  }
+}
+function shipOf(c){
+  if(kindOf(c.slip)==='urgent'){ const w=parseDate(c.work); if(w) return slash(w); }
+  const p=parseDate(c.ship); if(p) return slash(p);
+  const g=parseDate($('shipDate').value); return g?slash(g):'';
+}
+
+/* ---------- 札の描画（プレビューと PDF 共通・単位 mm） ---------- */
+const zenKana = t => String(t??'').replace(/[｡-ﾟ]+/g, m=>m.normalize('NFKC'));
+function splitTwo(t){
+  // 2行に分ける位置：空白・括弧・「×」・社名の後・文字種の切れ目を優先し、英数字やカタカナの途中は避ける
+  const ch=[...t], n=ch.length;
+  const PRE=['株式会社','有限会社','合同会社','㈱','(株)','（株）'];
+  const kind=c=>/[゠-ヿー]/.test(c)?'k':/[A-Za-z0-9.%Ａ-Ｚａ-ｚ０-９]/.test(c)?'a':/[\s　]/.test(c)?'s':/[（(【\[]/.test(c)?'o':/[）)】\]]/.test(c)?'c':'j';
+  let best=Math.ceil(n/2), bestS=1e9;
+  for(let i=1;i<n;i++){
+    if(Math.max(i,n-i) > Math.ceil(n*0.75)) continue;
+    const head=ch.slice(0,i).join(''), k1=kind(ch[i-1]), k2=kind(ch[i]);
+    let sc=Math.abs(i-n/2);
+    if(k1==='s'||k2==='s') sc-=5;
+    if(k2==='o'||k1==='c') sc-=4;
+    if(ch[i]==='×'||ch[i-1]==='×') sc-=2;
+    if(PRE.some(p=>head.trim().endsWith(p))) sc-=4;
+    if(k1!==k2) sc-=1.5;
+    if(k1===k2 && (k1==='k'||k1==='a')) sc+=6;
+    if(k2==='c'||/[ー、。・]/.test(ch[i])) sc+=8;
+    if(sc<bestS){ bestS=sc; best=i; }
+  }
+  return [ch.slice(0,best).join('').trim(), ch.slice(best).join('').trim()];
+}
+function drawCard(ctx, W, H, c, flags={}){
+  const u=H/210;
+  const font=(px,w=400)=>{ ctx.font=`${w} ${px*u}px ${FONT}`; };
+  const width=(t,px,w=400)=>{ font(px,w); return ctx.measureText(t).width/u; };
+  const text=(t,x,y,px,w=400,maxW=0,align='left')=>{
+    t=String(t??''); font(px,w); ctx.textAlign=align;
+    if(maxW){ const mw=ctx.measureText(t).width; if(mw>maxW*u) font(px*maxW*u/mw,w); }
+    ctx.fillText(t,x*u,y*u); ctx.textAlign='left';
+  };
+  // 枠（x, 上端, 幅, 高さ）に収める：1行で小さくなりすぎるなら2行、それでも収まらなければ末尾を「…」
+  const block=(t,x,top,w,h,maxPx,minPx,wt=400,key='')=>{
+    t=String(t??''); if(!t) return;
+    const one=Math.min(maxPx, h*0.8, maxPx*w/width(t,maxPx,wt));
+    let lines=[t], size=one;
+    if(one < maxPx*0.72 && [...t].length>3){
+      const two=splitTwo(t), lh=h/2.15;
+      const s2=Math.min(maxPx, lh*0.86, ...two.map(l=>maxPx*w/width(l,maxPx,wt)));
+      if(s2 > one*1.12){ lines=two; size=s2; }
+    }
+    if(size<minPx){
+      size=minPx; if(key) flags[key]=true;
+      lines=lines.map(l=>{ if(width(l,size,wt)<=w) return l; const a=[...l]; while(a.length>1 && width(a.join('')+'…',size,wt)>w) a.pop(); return a.join('')+'…'; });
+    }else if(size<maxPx*0.6 && key) flags[key]='small';
+    font(size,wt);
+    if(lines.length===1){ ctx.fillText(lines[0],x*u,(top+h/2+size*0.36)*u); }
+    else{ const g=size*1.12, base=top+h/2-g/2+size*0.36; lines.forEach((l,i)=>ctx.fillText(l,x*u,(base+i*g)*u)); }
+  };
+  const box=(x,y,w,h,col)=>{ ctx.fillStyle=col; ctx.fillRect(x*u,y*u,w*u,h*u); };
+  ctx.save(); ctx.textBaseline='alphabetic';
+  box(0,0,297,210,'#fff');
+  const INK='#111', DARK='#3a3a3a', RULE='#bdbdbd', URGENT='#d7191c', COOL='#1565c0';
+  ctx.fillStyle=INK;
+  const name=zenKana(c.name), cust=zenKana(c.cust), dest=zenKana(c.dest);
+
+  // 上段：倉庫名・作業日／出庫日
+  text('倉庫名',10,14,3.2,700); text(c.wh,22,14,3.4,700,62);
+  text('作業日',92,14,3.2,400);
+  const ww=Math.max(24,width(c.work||'',4)+6);
+  box(103,9.5,ww,6,'#111'); ctx.fillStyle='#fff'; text(c.work,106,14.2,4,400,ww-6);
+  ctx.fillStyle=INK;
+  text('出庫日',236,16,7.5,400);
+  text(shipOf(c)||'—',236,30,11,400,52);
+
+  // 出荷伝票番号
+  text('出荷伝票番号',10,32,5,700);
+  text(c.slip||'—',8,62,26,700,198);
+  // 出荷区分
+  const kd=kindOf(c.slip);
+  if(kd==='urgent'){
+    // 当日緊急：札の周囲を赤い太枠で囲み、表示も赤地にする
+    ctx.strokeStyle=URGENT; ctx.lineWidth=5*u; ctx.strokeRect(2.5*u,2.5*u,292*u,205*u);
+    box(212,38,75,20,URGENT); ctx.fillStyle='#fff'; text('当日緊急出荷',249.5,52.5,9,700,68,'center'); ctx.fillStyle=INK; }
+  else if(kd==='cool'){
+    // クール便：青い太枠と青地の表示
+    ctx.strokeStyle=COOL; ctx.lineWidth=5*u; ctx.strokeRect(2.5*u,2.5*u,292*u,205*u);
+    box(212,38,75,20,COOL); ctx.fillStyle='#fff'; text('クール便',249.5,52.5,9,700,68,'center'); ctx.fillStyle=INK; }
+  else { ctx.strokeStyle='#111'; ctx.lineWidth=0.8*u; ctx.strokeRect(212*u,38*u,75*u,20*u); text('翌日出荷',249.5,52.5,9,700,68,'center'); }
+
+  // 商品コード（濃色帯）・ロット・賞味期限
+  text('商品コード',10,71,5,700);
+  const code=c.code||'—', cw=Math.min(95,Math.max(60,width(code,12)+10));
+  box(10,73,cw,17,DARK); ctx.fillStyle='#fff'; text(code,15,86.5,12,400,cw-10);
+  ctx.fillStyle=INK;
+  text('指定製造ロット',112,80,5.5,400); text(c.lot||'-',160,80.5,9.5,400,125);
+  text('指定賞味期限日',112,92,5.5,400); text(c.exp||'-',160,92.5,9.5,400,125);
+
+  // 商品名（常に1行。数量の左までに収まるよう文字を縮小）
+  ctx.strokeStyle=RULE; ctx.lineWidth=0.4*u;
+  ctx.beginPath(); ctx.moveTo(10*u,97*u); ctx.lineTo(287*u,97*u); ctx.stroke();
+  text('商品名1',10,102.5,4.2,400);
+  text(name||'—',9,126,21,400,212);
+
+  // 数量
+  text('数量',226,140,8.5,400);
+  text(c.qty||'—',266,143,27,400,40,'center');
+
+  // 得意先・届け先
+  ctx.beginPath(); ctx.moveTo(10*u,150*u); ctx.lineTo(190*u,150*u); ctx.stroke();
+  text('得意先名1',10,155,3.2,400); block(cust,11,156,178,13,8,4.5,400,'cust');
+  text('届け先名1',10,177,3.2,400); block(dest,10,178,178,14,8.5,4.5,400,'dest');
+
+  // 伝票枚数
+  box(197,160,90,35,DARK); ctx.fillStyle='#fff';
+  text('伝票枚数',203,168,4.5,400);
+  const nStr=String(c.n||''), mStr='/'+(c.m||'');
+  const right=283, mw=Math.min(width(mStr,13),30);
+  text(mStr,right,191,13,400,30,'right');
+  const nArea=right-mw-3-(c.m>99?199:224);
+  text(nStr,right-mw-3,190,27,400,nArea,'right');
+  ctx.restore();
+  return flags;
+}
+
+/* ---------- プレビュー ---------- */
+let renderToken=0;
+async function render(){
+  const grid=$('grid'), tok=++renderToken;
+  $('srcBadge').textContent=S.source||'データ未読込';
+  $('srcBadge').className='badge'+(S.source.startsWith('サンプル')?' sample':'');
+  if(!S.rows.length){ grid.innerHTML='<div class="empty">出荷依頼 CSV を読み込むと、ここに看板札が並びます。</div>'; updateCount(); return; }
+  if(!S.cards.length){ grid.innerHTML='<div class="empty">条件に合う明細がありません。</div>'; updateCount(); return; }
+  try{ await document.fonts.load(`700 40px "BIZ UDPGothic"`,'出荷伝票番号'); await document.fonts.load(`400 40px "BIZ UDPGothic"`,'商品名'); }catch(e){}
+  if(tok!==renderToken) return;
+  grid.innerHTML=''; const frag=document.createDocumentFragment();
+  S.cards.forEach(c=>{
+    const id=String(c.idx);
+    const t=document.createElement('label'); t.className='tile'+(S.off.has(id)?' off':'');
+    const cv=document.createElement('canvas'); cv.width=594; cv.height=420;
+    const fl=drawCard(cv.getContext('2d'),594,420,c);
+    const meta=document.createElement('div'); meta.className='meta';
+    const cb=document.createElement('input'); cb.type='checkbox'; cb.checked=!S.off.has(id);
+    cb.addEventListener('change',()=>{ cb.checked?S.off.delete(id):S.off.add(id); t.classList.toggle('off',!cb.checked); updateCount(); renderSlips(); });
+    const sp=document.createElement('span'); sp.textContent=`${c.slip}　${c.n} / ${c.m}`;
+    const ch=document.createElement('span'); ch.className='chip '+c.kind; ch.textContent=({urgent:'当日緊急',cool:'クール便',next:'翌日'})[c.kind];
+    meta.append(cb,ch,sp);
+    const cut=Object.entries(fl).filter(([,v])=>v===true).map(([k])=>({name:'商品名',cust:'得意先',dest:'届け先'})[k]);
+    if(c.lossy.length){ const w=document.createElement('span'); w.className='warn'; w.textContent='ロット要確認'; w.title='指数表示から戻した推定値です'; meta.append(w); }
+    if(cut.length){ const w=document.createElement('span'); w.className='warn'; w.textContent=`${cut.join('・')}を省略`; w.title='長すぎるため末尾を「…」で省略しています'; meta.append(w); } t.append(cv,meta); frag.append(t);
+  });
+  grid.append(frag); updateCount();
+}
+const selected=()=>S.cards.filter(c=>!S.off.has(String(c.idx)));
+const copies=()=>Math.max(1,Math.min(10,parseInt($('copies').value,10)||1));
+function updateCount(){
+  const n=selected().length;
+  const fp = n ? frontPages() : [];
+  $('count').textContent = fp.length ? `札 ${n} 枚 × ${copies()} 部 ＋ ${frontLabel(fp)} = ${n*copies()+fp.length} ページ` : `${n} 枚 × ${copies()} 部 = ${n*copies()} ページ`;
+  $('makePdf').disabled=n===0; $('printPdf').disabled=n===0; $('makeSummary').disabled=!(S.bySlip&&S.bySlip.size);
+}
+
+/* ---------- PDF ---------- */
+/* ---------- 集計看板（伝票一覧を A4 横で印刷） ---------- */
+function summaryData(){
+  return slipRows().map(([slip,list])=>{
+    const on=list.filter(o=>!S.off.has(String(o.idx))).length;
+    const nums=list.map(o=>parseFloat(String(o.qty).replace(/,/g,''))).filter(n=>!isNaN(n));
+    return { slip, kind:kindOf(slip), ship:shipOf(list[0]), work:list[0].work, cust:zenKana(list[0].cust), dest:zenKana(list[0].dest),
+      tags:list.length, on, qty: nums.length?+nums.reduce((a,b)=>a+b,0).toFixed(2):null };
+  }).filter(r=>r.on>0);
+}
+const KCOL={urgent:'#d7191c',cool:'#1565c0',next:'#111'};
+function drawSummary(ctx,W,H,rows,info,page,pages){
+  const u=H/210;
+  const font=(px,w=400)=>{ ctx.font=`${w} ${px*u}px ${FONT}`; };
+  const text=(t,x,y,px,w=400,maxW=0,align='left')=>{ t=String(t??''); font(px,w); ctx.textAlign=align;
+    if(maxW){ const mw=ctx.measureText(t).width; if(mw>maxW*u) font(px*maxW*u/mw,w); } ctx.fillText(t,x*u,y*u); ctx.textAlign='left'; };
+  const box=(x,y,w,h,col)=>{ ctx.fillStyle=col; ctx.fillRect(x*u,y*u,w*u,h*u); };
+  const line=(x1,y1,x2,y2,col,lw)=>{ ctx.strokeStyle=col; ctx.lineWidth=lw*u; ctx.beginPath(); ctx.moveTo(x1*u,y1*u); ctx.lineTo(x2*u,y2*u); ctx.stroke(); };
+  ctx.save(); ctx.textBaseline='alphabetic'; box(0,0,297,210,'#fff'); ctx.fillStyle='#111';
+  // 見出し
+  text('出荷集計看板',10,21,11,700);
+  text(`作業日 ${info.work||'—'}`,95,14,4.5,400); text(`出庫日 ${info.ships||'—'}`,95,21,4.5,400,110);
+  text(info.wh||'',287,14,3.5,400,90,'right'); text(`${page} / ${pages}`,287,21,4.5,400,0,'right');
+  line(10,25,287,25,'#111',0.6);
+  let y=30;
+  if(page===1){
+    // 区分ごとの件数
+    const cards=[['urgent','当日緊急'],['cool','クール便'],['next','翌日出荷'],['all','合計']];
+    const bw=(277-3*4)/4;
+    cards.forEach(([k,l],i)=>{
+      const x=10+i*(bw+4), t=info.tot[k], col=k==='all'?'#3a3a3a':KCOL[k];
+      if(k==='next'||k==='all'){ ctx.strokeStyle=col; ctx.lineWidth=0.8*u; ctx.strokeRect(x*u,y*u,bw*u,22*u); ctx.fillStyle='#111'; }
+      else { box(x,y,bw,22,col); ctx.fillStyle='#fff'; }
+      text(l,x+4,y+7.5,4.5,700);
+      text(`${t.slips}`,x+4,y+19,11,700); font(11,700); const w1=ctx.measureText(String(t.slips)).width/u;
+      text('伝票',x+5+w1,y+19,4.2,400);
+      text(`札 ${t.tags} 枚`,x+bw-4,y+19,5,400,bw/2,'right');
+      ctx.fillStyle='#111';
+    });
+    y+=28;
+  }
+  // 表
+  const cols=[['区分',10,26],['出荷伝票番号',38,42],['出庫日',82,30],['得意先',114,66],['届け先',182,62],['札',246,16,'r'],['数量計',264,23,'r']];
+  box(10,y,277,8,'#ececec'); ctx.fillStyle='#555';
+  cols.forEach(([l,x,w,a])=>text(l,a?x+w-2:x+2,y+5.6,3.8,700,0,a?'right':'left'));
+  ctx.fillStyle='#111'; y+=8;
+  const RH=info.rh;
+  rows.forEach((r,i)=>{
+    if(i>0 && rows[i-1].kind!==r.kind) line(10,y,287,y,'#111',0.6); else line(10,y,287,y,'#cfcfcf',0.25);
+    const mid=y+RH/2+2;
+    if(r.kind==='next'){ ctx.strokeStyle='#111'; ctx.lineWidth=0.4*u; ctx.strokeRect(12*u,(y+1.6)*u,22*u,(RH-3.2)*u); ctx.fillStyle='#111'; }
+    else { box(12,y+1.6,22,RH-3.2,KCOL[r.kind]); ctx.fillStyle='#fff'; }
+    text(KIND_LABEL[r.kind],23,mid,4,700,20,'center'); ctx.fillStyle='#111';
+    text(r.slip,40,mid,5.4,700,38);
+    text(r.ship||'—',84,mid,4.6,400,27);
+    text(r.cust,116,mid,4.6,400,62);
+    text(r.dest,184,mid,4.6,400,58);
+    text(r.on<r.tags?`${r.on}/${r.tags}`:r.tags,260,mid,5,700,15,'right');
+    text(r.qty==null?'—':r.qty,285,mid,5,400,21,'right');
+    y+=RH;
+  });
+  line(10,y,287,y,'#111',0.6);
+  // 最終ページの一番下に合計行（札の枚数と数量計の総数）
+  if(page===pages){
+    line(10,y+0.9,287,y+0.9,'#111',0.4);
+    const mid=y+RH/2+2.6;
+    box(10,y+1.6,277,RH-1.6,'#f2f2f2'); ctx.fillStyle='#111';
+    text('合計',14,mid,5,700);
+    text(`${info.tot.all.slips} 伝票`,40,mid,5,400,38);
+    text(info.tot.all.tags,260,mid,5.4,700,15,'right');
+    text(info.totQty==null?'—':info.totQty.toLocaleString('ja-JP'),285,mid,6,700,24,'right');
+    line(10,y+RH,287,y+RH,'#111',0.8);
+  }
+  ctx.restore();
+}
+async function outputPdf(pdf,name,st,okMsg){
+  const blob=pdf.output('blob');
+  let saver=null; try{ saver=window.claude?.use ? await window.claude.use('downloads') : null; }catch(e){}
+  if(saver){
+    try{ await saver.save({filename:name,data:blob}); st.textContent=okMsg; }
+    catch(e){ st.textContent=e?.code==='declined'?'保存を取りやめました。':'保存できませんでした: '+(e?.message||e?.code||e); if(e?.code!=='declined') st.className='status err'; }
+    return;
+  }
+  // 公開版：新しいタブで開いて、そこから印刷できるようにする
+  const url=URL.createObjectURL(blob); const w=window.open(url,'_blank');
+  if(w){ st.textContent='集計看板を新しいタブで開きました。A4 横・実際のサイズで印刷してください。'; return; }
+  const a=document.createElement('a'); a.href=url; a.download=name; document.body.append(a); a.click(); a.remove();
+  st.textContent=okMsg;
+}
+function summaryPages(){
+  const rows=summaryData();
+  if(!rows.length) return null;
+  const tot={}; ['urgent','cool','next','all'].forEach(k=>{ const rs=rows.filter(r=>k==='all'||r.kind===k); tot[k]={slips:rs.length,tags:rs.reduce((a,r)=>a+r.on,0)}; });
+  const works=[...new Set(rows.map(r=>r.work).filter(Boolean))].sort();
+  const ships=[...new Set(rows.map(r=>r.ship).filter(Boolean))].sort();
+  // 1ページ 10 行まで。11 行目からは次のページ
+  const PER=10, RH=12;
+  const qs=rows.map(r=>r.qty).filter(q=>q!=null);
+  const totQty=qs.length?+qs.reduce((a,b)=>a+b,0).toFixed(2):null;
+  const pages=[]; for(let i=0;i<rows.length;i+=PER) pages.push(rows.slice(i,i+PER));
+  return { rows, pages, works, info:{work:works.join('・'), ships:ships.join('・'), wh:S.recs[0]?.wh||'', tot, totQty, rh:RH} };
+}
+// 集計看板のプレビュー（看板札の一覧と切り替え）
+let sumToken=0;
+function showView(v){
+  S.view=v;
+  $('grid').hidden = v==='sum'; $('sumView').hidden = v!=='sum';
+  $('makeSummary').setAttribute('aria-pressed', String(v==='sum'));
+  if(v==='sum') renderSummaryPreview();
+}
+async function renderSummaryPreview(){
+  if(S.view!=='sum') return;
+  const tok=++sumToken, box=$('sumPages');
+  const d=S.bySlip&&S.bySlip.size ? summaryPages() : null;
+  $('saveSummary').disabled=!d;
+  if(!d){ box.innerHTML='<div class="empty">集計看板に載せる伝票がありません。発行する札にチェックを入れてください。</div>'; $('sumInfo').textContent=''; return; }
+  try{ await document.fonts.load(`700 40px "BIZ UDPGothic"`,'出荷集計看板'); }catch(e){}
+  if(tok!==sumToken) return;
+  $('sumInfo').textContent=`${d.rows.length} 伝票・${d.pages.length} ページ`;
+  box.innerHTML='';
+  d.pages.forEach((pr,i)=>{
+    const cv=document.createElement('canvas'); cv.width=1188; cv.height=840; cv.className='sumpage';
+    cv.setAttribute('aria-label',`集計看板 ${i+1} ページ目`);
+    drawSummary(cv.getContext('2d'),1188,840,pr,d.info,i+1,d.pages.length);
+    box.append(cv);
+  });
+}
+// 集計看板を別ウインドウで開き、そのまま印刷画面を出す（Ctrl+P と同じ）
+function printSummaryWindow(){
+  const st=$('csvStatus'); st.className='status';
+  const d=summaryPages();
+  if(!d){ st.textContent='集計看板に載せる伝票がありません。発行する札にチェックを入れてください。'; return; }
+  let w=null; try{ w=window.open('','_blank','width=1100,height=800'); }catch(e){}
+  if(!w){ makeSummary('csvStatus'); return; }   // 別ウインドウが開けない環境では PDF で出す
+  try{ w.document.write('<!doctype html><meta charset="utf-8"><title>集計看板</title><p style="font:16px sans-serif;padding:24px">集計看板を準備しています…</p>'); }catch(e){}
+  (async()=>{
+    try{ await document.fonts.load(`700 40px "BIZ UDPGothic"`,'出荷集計看板'); }catch(e){}
+    const W=2339,H=1654,cv=document.createElement('canvas'); cv.width=W; cv.height=H; const ctx=cv.getContext('2d');
+    const imgs=d.pages.map((pr,i)=>{ drawSummary(ctx,W,H,pr,d.info,i+1,d.pages.length); return cv.toDataURL('image/jpeg',0.95); });
+    const html='<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>集計看板 '+(d.works[0]||'')+'</title>'
+      +'<style>@page{size:A4 landscape;margin:0}html,body{margin:0;background:#888}'
+      +'img{display:block;width:297mm;height:210mm;margin:0 auto 12px;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.3)}'
+      +'@media print{html,body{background:#fff}img{margin:0;box-shadow:none;break-after:page;page-break-after:always}img:last-child{break-after:auto;page-break-after:auto}}</style></head><body>'
+      +imgs.map((src,i)=>'<img src="'+src+'" alt="集計看板 '+(i+1)+' ページ目">').join('')
+      +'<scr'+'ipt>window.addEventListener("load",function(){setTimeout(function(){window.focus();window.print();},300);});'
+      +'window.addEventListener("afterprint",function(){window.close();});</scr'+'ipt></body></html>';
+    try{ w.document.open(); w.document.write(html); w.document.close(); st.textContent=`集計看板（${d.rows.length} 伝票・${d.pages.length} ページ）の印刷画面を開きました。`; }
+    catch(e){ try{ w.close(); }catch(_){} makeSummary('csvStatus'); }
+  })();
+}
+// 印刷プレビュー（集計看板＋発行する札を、印刷される順にページで並べて表示）
+const IN_ARTIFACT = !!(window.claude && typeof window.claude.use==='function');
+let pvToken=0;
+function closePreview(){ pvToken++; $('pv').hidden=true; $('pvPages').innerHTML=''; document.body.style.overflow=''; }
+async function openPreview(){
+  const st=$('csvStatus'); st.className='status'; st.textContent='';
+  const list=selected(); const fp=frontPages();
+  if(!list.length && !fp.length){ st.textContent='印刷する札がありません。発行する札にチェックを入れてください。'; return; }
+  const tok=++pvToken, box=$('pvPages');
+  $('pv').hidden=false; document.body.style.overflow='hidden'; box.innerHTML='';
+  $('pvPrint').hidden = IN_ARTIFACT; $('pvStatus').textContent = IN_ARTIFACT ? 'この画面では印刷画面を開けません。「PDF を保存」で保存して印刷してください（公開版では「印刷」ボタンが使えます）。' : '';
+  const total=fp.length+list.length*copies();
+  $('pvInfo').textContent=(fp.length?`${frontLabel(fp)} ＋ `:'')+`札 ${list.length} 枚 × ${copies()} 部 ＝ ${total} ページ`;
+  try{ await document.fonts.load(`700 40px "BIZ UDPGothic"`,'出荷伝票番号'); await document.fonts.load(`400 40px "BIZ UDPGothic"`,'商品名'); }catch(e){}
+  const W=1188,H=840, cv=document.createElement('canvas'); cv.width=W; cv.height=H; const ctx=cv.getContext('2d');
+  let no=0;
+  const add=(label,png)=>{ const im=new Image(); im.src=png?cv.toDataURL('image/png'):cv.toDataURL('image/jpeg',0.85); im.alt=label; const n=document.createElement('div'); n.className='pno'; n.textContent=`${++no} / ${total}　${label}`; box.append(im,n); };
+  for(const f of fp){ if(tok!==pvToken) return; f.draw(ctx,W,H); add(f.label,f.png); }
+  let k=0;
+  for(const c of list){
+    if(tok!==pvToken) return;
+    drawCard(ctx,W,H,c);
+    for(let j=0;j<copies();j++) add(`${c.slip}　${c.n} / ${c.m}`);
+    if(++k%8===0) await new Promise(r=>setTimeout(r,0));
+  }
+}
+// 集計看板＋発行する札を別ウインドウに並べ、印刷画面を出す（Ctrl+P と同じ）
+function printAllWindow(){
+  const st=$('csvStatus'); st.className='status';
+  const list=selected();
+  const fp=frontPages();
+  if(!list.length && !fp.length){ st.textContent='印刷する札がありません。発行する札にチェックを入れてください。'; return; }
+  // Claude のアーティファクト内では印刷画面を開けないので、PDF 保存にする
+  if(window.claude && typeof window.claude.use==='function'){ st.textContent='この画面では印刷プレビューを開けないため、PDF で保存します。公開版（Vercel）では印刷プレビューが開きます。'; makePdf(); return; }
+  let w=null; try{ w=window.open('','_blank','width=1150,height=850'); }catch(e){}
+  if(!w){ st.textContent='別ウインドウがブロックされました。ブラウザのポップアップを許可して、もう一度押してください。'; st.className='status err'; return; }
+  const say=t=>{ try{ w.document.body.innerHTML='<p style="font:16px sans-serif;padding:24px">'+t+'</p>'; }catch(e){} };
+  try{ w.document.write('<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>看板 印刷</title></head><body></body></html>'); w.document.close(); }catch(e){}
+  say('看板を準備しています…');
+  (async()=>{
+    try{ await document.fonts.load(`700 40px "BIZ UDPGothic"`,'出荷伝票番号'); await document.fonts.load(`400 40px "BIZ UDPGothic"`,'商品名'); }catch(e){}
+    const W=1754,H=1240, cv=document.createElement('canvas'); cv.width=W; cv.height=H; const ctx=cv.getContext('2d');
+    // 別ウインドウでも確実に表示できるよう、画像はデータとして埋め込む
+    const toUrl=async()=>cv.toDataURL('image/jpeg',0.9);
+    const pages=[];
+    for(const f of fp){ f.draw(ctx,W,H); pages.push({src:f.png?cv.toDataURL('image/png'):await toUrl(),alt:f.label}); }
+    let k=0;
+    for(const c of list){
+      drawCard(ctx,W,H,c); const src=await toUrl();
+      for(let j=0;j<copies();j++) pages.push({src,alt:`${c.slip} ${c.n}/${c.m}`});
+      if(++k%10===0){ say(`看板を準備しています… ${k} / ${list.length}`); await new Promise(r=>setTimeout(r,0)); }
+    }
+    if(w.closed){ return; }
+    const doc=w.document;
+    doc.open();
+    doc.write('<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>看板 印刷（'+pages.length+' ページ）</title>'
+      +'<style>@page{size:A4 landscape;margin:0}html,body{margin:0;background:#888}'
+      +'.bar{position:sticky;top:0;background:#222;color:#fff;font:14px sans-serif;padding:10px 16px;display:flex;gap:12px;align-items:center}'
+      +'.bar button{font:inherit;padding:6px 14px;border-radius:6px;border:0;background:#f2b705;font-weight:700;cursor:pointer}'
+      +'img{display:block;width:297mm;height:210mm;margin:12px auto;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.3)}'
+      +'@media print{.bar{display:none}html,body{background:#fff}img{margin:0;box-shadow:none;break-after:page;page-break-after:always}img:last-of-type{break-after:auto;page-break-after:auto}}</style></head><body>'
+      +'<div class="bar"><span>'+(fp.length?frontLabel(fp)+' ＋ ':'')+'札 '+list.length+' 枚 × '+copies()+' 部 ＝ '+pages.length+' ページ</span><button onclick="window.print()">印刷</button></div>'
+      +pages.map(p=>'<img src="'+p.src+'" alt="'+p.alt.replace(/"/g,'')+'">').join('')
+      +'<scr'+'ipt>(function(){var imgs=[].slice.call(document.images),left=imgs.length;function go(){setTimeout(function(){window.focus();window.print();},300);}'
+      +'if(!left)go();imgs.forEach(function(i){if(i.complete){if(--left===0)go();}else{i.onload=i.onerror=function(){if(--left===0)go();};}});})();</scr'+'ipt></body></html>');
+    doc.close();
+    st.textContent=`印刷画面を開きました（${pages.length} ページ）。`;
+  })().catch(e=>{ say('準備できませんでした: '+(e.message||e)); });
+}
+/* ---------- 荷揃え入庫登録シート（3伝票で1枚・Code39 バーコード付き） ---------- */
+const C39={'0':'000110100','1':'100100001','2':'001100001','3':'101100000','4':'000110001','5':'100110000','6':'001110000','7':'000100101','8':'100100100','9':'001100100',
+ 'A':'100001001','B':'001001001','C':'101001000','D':'000011001','E':'100011000','F':'001011000','G':'000001101','H':'100001100','I':'001001100','J':'000011100',
+ 'K':'100000011','L':'001000011','M':'101000010','N':'000010011','O':'100010010','P':'001010010','Q':'000000111','R':'100000110','S':'001000110','T':'000010110',
+ 'U':'110000001','V':'011000001','W':'111000000','X':'010010001','Y':'110010000','Z':'011010000','-':'010000101','.':'110000100',' ':'011000100','$':'010101000',
+ '/':'010100010','+':'010001010','%':'000101010','*':'010010100'};
+function code39Text(t){ return String(t??'').normalize('NFKC').toUpperCase().replace(/[^0-9A-Z\-. $\/+%]/g,''); }
+function drawCode39(ctx,u,txt,x,y,w,h){
+  const body=code39Text(txt); if(!body) return;
+  const s='*'+body+'*', R=2.5;
+  const units=s.length*(6+3*R)+(s.length-1);
+  const n=Math.max(1,Math.floor(w*u/units)), wd=Math.round(n*R);
+  const total=s.length*(6*n+3*wd)+(s.length-1)*n;
+  let cx=Math.round(x*u); const y0=Math.round(y*u), bh=Math.round((h-4.6)*u);
+  ctx.fillStyle='#000';
+  for(const ch of s){ const p=C39[ch];
+    for(let k=0;k<9;k++){ const bw=p[k]==='1'?wd:n; if(k%2===0) ctx.fillRect(cx,y0,bw,bh); cx+=bw; }
+    cx+=n; }
+  // 下の文字（*A316-3108* のように等間隔）
+  ctx.font=`400 ${3.4*u}px ${FONT}`; ctx.textAlign='center';
+  const step=total/s.length, x0=Math.round(x*u);
+  [...s].forEach((c,i)=>ctx.fillText(c, x0+step*(i+0.5), y0+bh+3.9*u));
+  ctx.textAlign='left';
+}
+function regPages(){
+  const rows=summaryData(); if(!rows.length) return null;
+  const pages=[]; for(let i=0;i<rows.length;i+=3) pages.push(rows.slice(i,i+3));
+  return { rows, pages, info:{ code:code39Text($('asrsCode').value)||'NZROE' } };
+}
+function drawReg(ctx,W,H,rows,info,page,pages){
+  const u=H/210;
+  const font=(px,w=400)=>{ ctx.font=`${w} ${px*u}px ${FONT}`; };
+  const text=(t,x,y,px,w=400,maxW=0,align='left')=>{ t=String(t??''); font(px,w); ctx.textAlign=align;
+    if(maxW){ const mw=ctx.measureText(t).width; if(mw>maxW*u) font(px*maxW*u/mw,w); } ctx.fillText(t,x*u,y*u); ctx.textAlign='left'; };
+  const box=(x,y,w,h,col)=>{ ctx.fillStyle=col; ctx.fillRect(x*u,y*u,w*u,h*u); };
+  const line=(x1,y1,x2,y2,col,lw)=>{ ctx.strokeStyle=col; ctx.lineWidth=lw*u; ctx.beginPath(); ctx.moveTo(x1*u,y1*u); ctx.lineTo(x2*u,y2*u); ctx.stroke(); };
+  ctx.save(); ctx.textBaseline='alphabetic'; box(0,0,297,210,'#fff');
+  ctx.fillStyle='#333'; text('ASRS　荷揃え入庫登録シート',10,25,15,700,200);
+  // 出庫日と、そのバーコード（yyyymmdd）
+  const ship=rows[0]?.ship||''; ctx.fillStyle='#111';
+  text(`出庫日 ${ship||'—'}`,287,10.5,3.8,400,0,'right');
+  const dcode=ship.replace(/\D/g,'');
+  if(dcode) drawCode39(ctx,u,dcode,226,13,61,15);
+  // ASRS コード
+  ctx.fillStyle='#111'; text(info.code,12,55,13,700,62);
+  drawCode39(ctx,u,info.code,80,42,62,16);
+  text(`${page} / ${pages}`,287,55,4.2,400,0,'right');
+  line(10,62,287,62,'#111',0.5);
+  // 伝票 3 行
+  const RH=46;
+  rows.forEach((r,i)=>{
+    const y=64+i*RH;
+    ctx.fillStyle='#111'; text(r.slip,12,y+15,14,700,92);
+    // 出荷区分
+    if(r.kind==='next'){ ctx.strokeStyle='#111'; ctx.lineWidth=0.4*u; ctx.strokeRect(112*u,(y+6)*u,24*u,8*u); ctx.fillStyle='#111'; }
+    else { box(112,y+6,24,8,KCOL[r.kind]); ctx.fillStyle='#fff'; }
+    text(KIND_LABEL[r.kind],124,y+11.6,3.8,700,21,'center');
+    drawCode39(ctx,u,r.slip,12,y+19,98,17);
+    // 右側：得意先・届け先・札・数量計
+    box(146,y+5,141,8,'#ececec'); ctx.fillStyle='#555';
+    text('得意先',148,y+10.6,3.8,700); text('届け先',208,y+10.6,3.8,700);
+    text('札',262,y+10.6,3.8,700,0,'right'); text('数量計',285,y+10.6,3.8,700,0,'right');
+    ctx.fillStyle='#111';
+    text(r.cust,148,y+24,5,400,57); text(r.dest,208,y+24,5,400,45);
+    text(r.on,262,y+24.5,6.5,700,14,'right'); text(r.qty==null?'—':r.qty,285,y+24.5,6.5,400,20,'right');
+    if(i<rows.length-1) line(10,y+RH-2,287,y+RH-2,'#cfcfcf',0.3);
+  });
+  ctx.restore();
+}
+// 札の前に付けるページ（集計看板 → 荷揃え入庫登録シート）
+function frontPages(){
+  const out=[];
+  const d=withSum()?summaryPages():null;
+  if(d) d.pages.forEach((pr,i)=>out.push({type:'sum',label:`集計看板 ${i+1}`,png:false,draw:(ctx,W,H)=>drawSummary(ctx,W,H,pr,d.info,i+1,d.pages.length)}));
+  const r=withReg()?regPages():null;
+  if(r) r.pages.forEach((pr,i)=>out.push({type:'reg',label:`荷揃え入庫登録シート ${i+1}`,png:true,draw:(ctx,W,H)=>drawReg(ctx,W,H,pr,r.info,i+1,r.pages.length)}));
+  return out;
+}
+function frontLabel(fp){
+  const a=fp.filter(f=>f.type==='sum').length, b=fp.filter(f=>f.type==='reg').length;
+  return [a?`集計看板 ${a}`:'', b?`登録シート ${b}`:''].filter(Boolean).join(' ＋ ');
+}
+async function makeSummary(stId){
+  const st=$(typeof stId==='string'?stId:'pdfStatus'); st.className='status';
+  const d=summaryPages();
+  if(!d){ st.textContent='集計看板に載せる伝票がありません。発行する札にチェックを入れてください。'; return; }
+  if(!window.jspdf){ st.textContent='PDF 作成用のライブラリを取得できませんでした。ページを開き直してください。'; st.className='status err'; return; }
+  try{
+    await document.fonts.load(`700 40px "BIZ UDPGothic"`,'出荷集計看板');
+    const pdf=new jspdf.jsPDF({orientation:'landscape',unit:'mm',format:'a4',compress:true});
+    const W=2339,H=1654,cv=document.createElement('canvas'); cv.width=W; cv.height=H; const ctx=cv.getContext('2d');
+    d.pages.forEach((pr,i)=>{ drawSummary(ctx,W,H,pr,d.info,i+1,d.pages.length);
+      if(i) pdf.addPage('a4','landscape'); pdf.addImage(cv.toDataURL('image/jpeg',0.92),'JPEG',0,0,297,210,undefined,'FAST'); });
+    const name=`集計看板_${d.works[0]||'出荷'}.pdf`;
+    await outputPdf(pdf,name,st,`${name}（${d.rows.length} 伝票・${d.pages.length} ページ）を保存しました。`);
+  }catch(e){ st.textContent='集計看板を作れませんでした: '+(e.message||e); st.className='status err'; }
+}
+async function makePdf(mode){
+  const list=selected(); if(!list.length) return;
+  const st=$('pdfStatus'); st.className='status';
+  if(!window.jspdf){ st.textContent='PDF 作成用のライブラリを取得できませんでした。ページを開き直してください。'; st.className='status err'; return; }
+  $('makePdf').disabled=true;
+  try{
+    await document.fonts.load(`700 40px "BIZ UDPGothic"`,'出荷');
+    const pdf=new jspdf.jsPDF({orientation:'landscape',unit:'mm',format:'a4',compress:true});
+    const W=2339,H=1654,cv=document.createElement('canvas'); cv.width=W; cv.height=H; const ctx=cv.getContext('2d');
+    let page=0;
+    // 集計看板を先頭に入れる
+    for(const f of frontPages()){ f.draw(ctx,W,H);
+      if(page++) pdf.addPage('a4','landscape');
+      if(f.png) pdf.addImage(cv.toDataURL('image/png'),'PNG',0,0,297,210,undefined,'FAST');
+      else pdf.addImage(cv.toDataURL('image/jpeg',0.92),'JPEG',0,0,297,210,undefined,'FAST'); }
+    for(const c of list){
+      drawCard(ctx,W,H,c);
+      const img=cv.toDataURL('image/jpeg',0.9);
+      for(let k=0;k<copies();k++){ if(page++) pdf.addPage('a4','landscape'); pdf.addImage(img,'JPEG',0,0,297,210,undefined,'FAST'); }
+      st.textContent=`作成中… ${page} ページ`; await new Promise(r=>setTimeout(r,0));
+    }
+    const works=[...new Set(list.map(c=>c.work).filter(Boolean))].sort();
+    const slips=[...new Set(list.map(c=>c.slip))];
+    const name=`出庫看板_${works[0]||'札'}${slips.length===1?'_'+slips[0]:''}.pdf`;
+    const blob=pdf.output('blob');
+    if(mode==='print'){
+      const url=URL.createObjectURL(blob); const w=window.open(url,'_blank');
+      st.textContent = w ? 'PDF を新しいタブで開きました。そこから A4 横・実際のサイズで印刷してください。' : 'ポップアップがブロックされました。「PDF を保存」から保存して印刷してください。';
+      if(!w) st.className='status err';
+      return;
+    }
+    let dl=null; try{ dl=window.claude?.use ? await window.claude.use('downloads') : null; }catch(e){}
+    if(dl){
+      try{ await dl.save({filename:name,data:blob}); st.textContent=`${name}（${page} ページ）を保存しました。印刷は A4 横・実際のサイズで。`; }
+      catch(e){ st.textContent=e?.code==='declined'?'保存を取りやめました。':'保存できませんでした: '+(e?.message||e?.code||e); if(e?.code!=='declined') st.className='status err'; }
+    }else{
+      const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.append(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+      st.textContent=`${name}（${page} ページ）を作成しました。`;
+    }
+  }catch(e){ st.textContent='PDF を作成できませんでした: '+(e.message||e); st.className='status err'; }
+  finally{ updateCount(); }
+}
+
+/* ---------- イベント ---------- */
+const drop=$('drop'), file=$('file');
+drop.addEventListener('click',()=>file.click());
+drop.addEventListener('keydown',e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); file.click(); } });
+file.addEventListener('change',()=>{ handleFile(file.files[0]); file.value=''; });
+['dragenter','dragover'].forEach(t=>drop.addEventListener(t,e=>{ e.preventDefault(); drop.classList.add('over'); }));
+['dragleave','drop'].forEach(t=>drop.addEventListener(t,e=>{ e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop',e=>handleFile(e.dataTransfer.files[0]));
+$('slipCsv').addEventListener('click',saveSlipCsv);
+$('printSummary').addEventListener('click',openPreview);
+$('pvClose').addEventListener('click',closePreview);
+$('pvPrint').addEventListener('click',printAllWindow);
+$('pvSave').addEventListener('click',async()=>{ await makePdf(); $('pvStatus').textContent=$('pdfStatus').textContent; });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape' && !$('pv').hidden) closePreview(); });
+$('allNext').addEventListener('click',()=>setKind([...S.bySlip.keys()],'next'));
+$('shipDate').addEventListener('change',renderSlips);
+['f_slip','f_cust','f_kind'].forEach(id=>$(id).addEventListener('change',()=>{ S.off.clear(); rebuild(); }));
+$('shipDate').addEventListener('change',render);
+$('copies').addEventListener('input',updateCount);
+$('selAll').addEventListener('click',()=>{ S.off.clear(); render(); renderSlips(); });
+$('selNone').addEventListener('click',()=>{ S.cards.forEach(c=>S.off.add(String(c.idx))); render(); renderSlips(); });
+$('makePdf').addEventListener('click',()=>makePdf('save'));
+$('printPdf').addEventListener('click',()=>makePdf('print'));
+// 集計看板を PDF に入れるか（このブラウザに記憶）
+function withSum(){ return $('withSum1').checked; }
+function withReg(){ return $('withReg1').checked; }
+{ const v=store.get('withReg'); if(v===false){ $('withReg0').checked=true; } }
+['withReg1','withReg0'].forEach(id=>$(id).addEventListener('change',()=>{ store.set('withReg',withReg()); updateCount(); }));
+{ const v=store.get('asrsCode'); if(typeof v==='string' && v) $('asrsCode').value=v; }
+$('asrsCode').addEventListener('input',()=>{ const el=$('asrsCode'); const v=el.value.toUpperCase().replace(/[^0-9A-Z\-. $\/+%]/g,''); if(v!==el.value) el.value=v; store.set('asrsCode',v); });
+{ const v=store.get('withSum'); if(v===false){ $('withSum0').checked=true; } }
+['withSum1','withSum0'].forEach(id=>$(id).addEventListener('change',()=>{ store.set('withSum',withSum()); updateCount(); }));
+$('makeSummary').addEventListener('click',()=>showView(S.view==='sum'?'cards':'sum'));
+$('backCards').addEventListener('click',()=>showView('cards'));
+$('saveSummary').addEventListener('click',()=>makeSummary('pdfStatus'));
+
+// 初期表示：見本データ（架空）
+const SAMPLE=[
+ ['倉庫名','出荷伝票番号','作業日','納品予定日','得意先名１','届け先名1','出荷依頼明細行No','商品コード','商品名１','数量','指定製造ロット','指定賞味期限日'],
+ ['見本倉庫','S000-0001','20261115','','見本冷蔵株式会社','見本物流センター','1','000-001','見本商品A（冷凍）','60','12345678',''],
+ ['見本倉庫','S000-0001','20261115','','見本冷蔵株式会社','見本物流センター','2','000-001','見本商品A（冷凍）','60','12345678',''],
+ ['見本倉庫','S000-0001','20261115','','見本冷蔵株式会社','見本物流センター','3','000-002','見本商品B','32','','20270331'],
+ ['見本倉庫','S000-0002','20261115','','見本フーズ株式会社','見本DC','1','100-010','見本商品C','16','',''],
+];
+loadMatrix(SAMPLE,'サンプル（見本）');
+})();
+</script>
+
+</body>
+</html>
