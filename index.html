@@ -122,6 +122,12 @@ table.slip tr.cool td{background:color-mix(in srgb,#1565c0 9%,transparent)}
 .chip.urgent{background:#d7191c;color:#fff}
 .chip.cool{background:#1565c0;color:#fff}
 .empty{padding:40px 16px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:8px}
+.loadrow{display:flex;gap:10px;align-items:flex-start}
+.loadrow .status{flex:1;min-width:0}
+.clearbtn{flex:none;white-space:nowrap}
+button.btn:disabled{opacity:.45;cursor:not-allowed}
+button.btn:disabled:hover{border-color:var(--line)}
+.clearbtn.armed{background:var(--warn);border-color:var(--warn);color:#fff;font-weight:700}
 .hint{font-size:12px;color:var(--muted);margin:0}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -144,7 +150,10 @@ table.slip tr.cool td{background:color-mix(in srgb,#1565c0 9%,transparent)}
         <strong>CSV をドロップ</strong><br>またはクリックして選択（Shift_JIS のままで可）
       </div>
       <input type="file" id="file" accept=".csv,.txt,.tsv,.xlsx,.xls" hidden>
-      <div class="status" id="status"></div>
+      <div class="loadrow">
+        <div class="status" id="status"></div>
+        <button class="btn clearbtn" id="clearData" disabled>クリア</button>
+      </div>
       <div class="status err" id="sciWarn" hidden></div>
       <details id="mapBox">
         <summary>列の割り当て（自動）</summary>
@@ -639,6 +648,7 @@ async function render(){
 const selected=()=>S.cards.filter(c=>!S.off.has(String(c.idx)));
 const copies=()=>Math.max(1,Math.min(10,parseInt($('copies').value,10)||1));
 function updateCount(){
+  $('clearData').disabled=!S.rows.length;
   const n=selected().length;
   const fp = n ? frontPages() : [];
   $('count').textContent = fp.length ? `札 ${n} 枚 × ${copies()} 部 ＋ ${frontLabel(fp)} = ${n*copies()+fp.length} ページ` : `${n} 枚 × ${copies()} 部 = ${n*copies()} ページ`;
@@ -1049,6 +1059,30 @@ const SAMPLE=[
  ['見本倉庫','S000-0001','20261115','','見本冷蔵株式会社','見本物流センター','3','000-002','見本商品B','32','','20270331'],
  ['見本倉庫','S000-0002','20261115','','見本フーズ株式会社','見本DC','1','100-010','見本商品C','16','',''],
 ];
+// 読み込んだデータを消して、最初の状態に戻す（誤操作防止のため2回押しで実行）
+let clearTimer=null;
+function disarmClear(){ clearTimeout(clearTimer); const b=$('clearData'); b.classList.remove('armed'); b.textContent='クリア'; }
+$('clearData').addEventListener('click',()=>{
+  const b=$('clearData');
+  if(!b.classList.contains('armed')){
+    b.classList.add('armed'); b.textContent='もう一度押すと消去';
+    clearTimer=setTimeout(disarmClear,4000); return;
+  }
+  disarmClear(); clearData();
+});
+function clearData(){
+  closePreview(); showView('cards');
+  S.heads=[]; S.rows=[]; S.map={}; S.cards=[]; S.recs=[]; S.bySlip=new Map(); S.off.clear(); S.source='';
+  $('maps').innerHTML=''; $('mapBox').open=false;
+  ['f_slip','f_cust'].forEach(id=>{ const sel=$(id); sel.innerHTML=''; sel.add(new Option('すべて','*')); sel.value='*'; });
+  $('f_kind').value='*'; $('shipDate').value='';
+  $('shipHint').textContent='納品予定日が入っている行はその日付を、空の行はこの日付を使います。';
+  $('sciWarn').hidden=true; $('sciWarn').textContent='';
+  $('csvStatus').textContent=''; $('pdfStatus').textContent=''; $('pdfStatus').className='status';
+  $('slipBody').innerHTML=''; $('slipBox').hidden=true;
+  setStatus('読み込んだデータを消去しました。次の CSV を読み込んでください。');
+  render();
+}
 loadMatrix(SAMPLE,'サンプル（見本）');
 })();
 </script>
